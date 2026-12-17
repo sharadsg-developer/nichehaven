@@ -1,0 +1,6 @@
+{
+  "name": "NicheHaven",
+  "description": "Curated niche marketplace for all budgets across Fashion, Beauty & Health, Electronics, TVs & Appliances, and Home & Furniture, powered by Flipkart Affiliate integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
