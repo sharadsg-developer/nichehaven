@@ -156,6 +156,12 @@ async function fetchFlipkartApi<T>(rawUrl: string, timeoutMs = 8000): Promise<T>
   });
 
   if (!response.ok) {
+    const responseText = await response.text().catch(() => '');
+    console.error('[NicheHaven] Flipkart API request failed', {
+      status: response.status,
+      endpoint: safeUrl.pathname,
+      response: responseText.slice(0, 500),
+    });
     throw new Error(`Flipkart API responded with status ${response.status}`);
   }
   return (await response.json()) as T;
@@ -524,6 +530,9 @@ async function fetchCategoryFeedFromFlipkart(slug: CategorySlug): Promise<Produc
       );
 
       for (const res of feedResults) {
+        if (res.status === 'rejected') {
+          console.error(`[NicheHaven] Flipkart category feed failed for ${slug}:`, res.reason);
+        }
         if (res.status === 'fulfilled') {
           for (const prod of res.value) {
             if (!seenIds.has(prod.id)) {
@@ -670,6 +679,7 @@ export async function createApp() {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to reach Flipkart directory API.';
+      console.error('[NicheHaven] /api/flipkart/categories failed:', error);
       return res.json({
         ...buildMeta('preview', `Live Flipkart API fallback active (${message}).`),
         categories: buildCategorySummaryList(),
@@ -732,6 +742,7 @@ export async function createApp() {
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Feed unavailable';
+        console.error(`[NicheHaven] /api/flipkart/category/${rawSlug} failed:`, error);
         return res.json({
           ...buildMeta('preview', `Showing curated category feed (${message}).`),
           category: categoryInfo,
