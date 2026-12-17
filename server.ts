@@ -490,19 +490,28 @@ async function fetchCategoryFeedFromFlipkart(slug: CategorySlug): Promise<Produc
   try {
     const listings = await getFlipkartDirectory();
     const def = CATEGORY_DEFINITIONS[slug];
-    const matchedEntries = def.flipkartKeys
+    const configuredEntries = def.flipkartKeys.map((item) => ({
+      key: item.key,
+      label: item.label,
+    }));
+    const configuredKeys = new Set(configuredEntries.map((item) => item.key));
+    const discoveredEntries = Object.keys(listings)
+      .filter((key) => !configuredKeys.has(key) && classifyFlipkartCategory(key) === slug)
+      .map((key) => ({ key, label: humanizeFlipkartCategoryKey(key) }));
+    const matchedEntries = [...configuredEntries, ...discoveredEntries]
       .map((item) => {
         const entry = listings[item.key];
         const getUrl =
           entry?.availableVariants?.['v1.1.0']?.get ||
-          entry?.availableVariants?.['v0.1.0']?.get;
+          entry?.availableVariants?.['v0.1.0']?.get ||
+          entry?.get;
         return getUrl ? { key: item.key, label: item.label, getUrl } : null;
       })
       .filter((v): v is { key: string; label: string; getUrl: string } => Boolean(v));
 
     if (matchedEntries.length > 0) {
       const feedResults = await Promise.allSettled(
-        matchedEntries.slice(0, 2).map(async (entry) => {
+        matchedEntries.slice(0, 4).map(async (entry) => {
           const feedData = await fetchFlipkartApi<any>(entry.getUrl, 16000);
           const rawProducts = Array.isArray(feedData?.products) ? feedData.products : [];
           const normalized = await Promise.all(
