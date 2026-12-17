@@ -1121,7 +1121,28 @@ export async function createApp() {
 
   app.get('/api/flipkart/outbound', async (req, res) => {
     const productId = String(req.query.productId || '').trim().slice(0, 80);
-    const product = productId ? findCatalogProduct(productId) : undefined;
+    let product = productId ? findCatalogProduct(productId) : undefined;
+    let fetchedFromFlipkart = false;
+
+    // Vercel may run the product-feed and outbound routes in separate function
+    // instances. Their in-memory liveProductStore Maps are not shared, so resolve
+    // a missing live product directly by its Flipkart product ID before failing.
+    if (!product && productId && hasCredentials()) {
+      try {
+        const raw = await fetchFlipkartApi<any>(
+          `https://affiliate-api.flipkart.net/affiliate/1.0/product.json?id=${encodeURIComponent(productId)}`
+        );
+        product =
+          (await normalizeFlipkartProduct(raw, 'electronics-accessories', 'Flipkart Catalog')) ||
+          undefined;
+        fetchedFromFlipkart = Boolean(product);
+      } catch (error) {
+        console.warn('[NicheHaven] Outbound product lookup failed:', {
+          productId,
+          message: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
 
     if (!product) {
       return res.status(404).json({ error: 'Product not found for outbound redirect.' });
@@ -1129,17 +1150,21 @@ export async function createApp() {
 
     let destinationUrl = product.flipkartUrl;
 
-    // Attach affiliate tracking ID & token to server-side Flipkart API call
-    // before redirecting the shopper to the Flipkart product URL with affiliate ID.
+    // Curated preview products have search URLs; resolve them to a live product
+    // URL when Affiliate API credentials are configured.
     if (hasCredentials()) {
       try {
-        if (product.source === 'flipkart-api') {
-          await fetchFlipkartApi(
+        if (product.source === 'flipkart-api' && !fetchedFromFlipkart) {
+          const raw = await fetchFlipkartApi<any>(
             `https://affiliate-api.flipkart.net/affiliate/1.0/product.json?id=${encodeURIComponent(
               product.id
             )}`
           );
-        } else {
+          const matchedUrl = raw?.productBaseInfoV1?.productUrl;
+          if (typeof matchedUrl === 'string' && matchedUrl.startsWith('https://')) {
+            destinationUrl = matchedUrl;
+          }
+        } else if (product.source === 'catalog') {
           const searchRes = await fetchFlipkartApi<any>(
             `https://affiliate-api.flipkart.net/affiliate/1.0/search.json?query=${encodeURIComponent(
               product.title
@@ -1151,7 +1176,7 @@ export async function createApp() {
           }
         }
       } catch {
-        // Proceed to validated Flipkart affiliate product link if upstream verification times out
+        // Continue with the already-resolved, validated Flipkart product URL.
       }
     }
 
