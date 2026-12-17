@@ -597,7 +597,7 @@ function findCatalogProduct(id: string): Product | undefined {
   return liveProductStore.get(id) || CURATED_CATALOG.find((p) => p.id === id);
 }
 
-async function startServer() {
+export async function createApp() {
   const app = express();
   app.set('trust proxy', true);
   app.use(express.json());
@@ -1166,12 +1166,20 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`NicheHaven server listening on http://0.0.0.0:${PORT}`);
-  });
+  return app;
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start NicheHaven server:', err);
-  process.exit(1);
-});
+// Vercel imports createApp() from api/[...all].ts. Local development keeps
+// the standalone Express listener so the existing npm run dev/start workflow works.
+if (!process.env.VERCEL) {
+  createApp()
+    .then((app) => {
+      app.listen(PORT, '0.0.0.0', () => {
+        console.log(`NicheHaven server listening on http://0.0.0.0:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to start NicheHaven server:', err);
+      process.exit(1);
+    });
+}
