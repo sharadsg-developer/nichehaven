@@ -289,9 +289,48 @@ async function getFlipkartDirectory(): Promise<DirectoryCache['listings']> {
     FLIPKART_AFFILIATE_ID
   )}.json`;
   const payload = await fetchFlipkartApi<any>(endpoint);
-  const listings = payload?.apiGroups?.affiliate?.apiListings || {};
+  const listings =
+    payload?.apiGroups?.affiliate?.apiListings ??
+    payload?.apiListings ??
+    payload?.affiliate?.apiListings ??
+    {};
+
+  if (!listings || typeof listings !== 'object' || Array.isArray(listings) || Object.keys(listings).length === 0) {
+    throw new Error('Flipkart directory returned no apiListings. Check the Affiliate ID, API token, and directory response.');
+  }
+
   directoryCache = { fetchedAt: now, listings };
   return listings;
+}
+
+function classifyFlipkartCategory(key: string): CategorySlug | null {
+  const value = key.toLowerCase();
+
+  if (/beauty|groom|wellness|personal.?care|fragrance|perfume|baby.?care|skin.?care|hair.?care|health/.test(value)) {
+    return 'beauty-health';
+  }
+  if (/television|(^|_)tv(s|_)?($|_)|home.?appliance|kitchen.?appliance|refrigerator|washing.?machine|air.?condition|cooler|purifier/.test(value)) {
+    return 'tvs-appliances';
+  }
+  if (/furniture|furnishing|home.?decor|home.?decoration|kitchen.?and.?dining|bed.?linen|bath|lighting|garden/.test(value)) {
+    return 'home-furniture';
+  }
+  if (/cloth|apparel|footwear|fashion|watch|watches|bag|wallet|belt|jewel|eyewear|sunglass|luggage/.test(value)) {
+    return 'fashion';
+  }
+  if (/electronic|mobile|computer|laptop|camera|audio|headphone|speaker|gaming|wearable|tablet|network|accessor|smart.?home/.test(value)) {
+    return 'electronics-accessories';
+  }
+  return null;
+}
+
+function humanizeFlipkartCategoryKey(key: string): string {
+  return key
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim()
+    .replace(/\\b\\w/g, (letter) => letter.toUpperCase());
 }
 
 const CATEGORY_SEARCH_FALLBACKS: Record<CategorySlug, string[]> = {
@@ -577,20 +616,48 @@ async function startServer() {
       const listings = await getFlipkartDirectory();
       const liveSubFeeds: Partial<Record<CategorySlug, { key: string; label: string; feedAvailable: boolean }[]>> = {};
 
+      const directoryEntries = Object.entries(listings).filter(([key, entry]) => {
+        const variants = (entry as any)?.availableVariants || {};
+        return Boolean(
+          variants?.['v1.1.0']?.get ||
+          variants?.['v0.1.0']?.get ||
+          (entry as any)?.get
+        );
+      });
+
+      const knownKeys = new Set(
+        CATEGORY_SLUGS.flatMap((slug) => CATEGORY_DEFINITIONS[slug].flipkartKeys.map((item) => item.key))
+      );
+
       for (const slug of CATEGORY_SLUGS) {
-        liveSubFeeds[slug] = CATEGORY_DEFINITIONS[slug].flipkartKeys.map((fk) => ({
-          key: fk.key,
-          label: fk.label,
-          feedAvailable: Boolean(
-            listings[fk.key]?.availableVariants?.['v1.1.0']?.get ||
-              listings[fk.key]?.availableVariants?.['v0.1.0']?.get
-          ),
-        }));
+        const configuredFeeds = CATEGORY_DEFINITIONS[slug].flipkartKeys.map((fk) => {
+          const entry = listings[fk.key];
+          const getUrl =
+            entry?.availableVariants?.['v1.1.0']?.get ||
+            entry?.availableVariants?.['v0.1.0']?.get ||
+            (entry as any)?.get;
+          return {
+            key: fk.key,
+            label: fk.label,
+            feedAvailable: Boolean(getUrl),
+          };
+        });
+
+        const discoveredFeeds = directoryEntries
+          .filter(([key]) => !knownKeys.has(key) && classifyFlipkartCategory(key) === slug)
+          .map(([key]) => ({
+            key,
+            label: humanizeFlipkartCategoryKey(key),
+            feedAvailable: true,
+          }));
+
+        liveSubFeeds[slug] = [...configuredFeeds, ...discoveredFeeds];
       }
 
       return res.json({
         ...buildMeta('live'),
         categories: buildCategorySummaryList(undefined, liveSubFeeds, true),
+        directoryCategoryCount: directoryEntries.length,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to reach Flipkart directory API.';
